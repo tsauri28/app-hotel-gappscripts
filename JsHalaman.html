@@ -1,0 +1,410 @@
+<script>
+/* ============================================================
+ *  HALAMAN KHUSUS — SISTEM HOTEL / PENGINAPAN
+ *  Daftarkan halaman: App.halaman.<kunci MENU> = async (v) => { ... }
+ *  Kustomisasi kartu MODUL: App.kartuInfo.<modul> = (row, refs) => html
+ * ============================================================ */
+(function () {
+'use strict';
+const { S, $, $$, esc, angka, uang, tgl, tglJam, hariIni, geserHari, ic, call, toast, openModal, konfirm, busy, nav, kartu, refMap, formModul, unduhCsv, isAdmin, Media, heroTeks, heroArt, pasangHero } = App;
+
+const STATUS = { pesan: ['Dipesan', 'b-warn'], checkin: ['Check-in', 'b-pri'], selesai: ['Check-out', 'b-ok'], batal: ['Batal', 'b-mute'] };
+const BAYAR = { belum: ['Belum bayar', 'b-bad'], dp: ['DP', 'b-warn'], lunas: ['Lunas', 'b-ok'] };
+const ALUR = { pesan: ['checkin', 'batal'], checkin: ['selesai'], selesai: [], batal: [] };
+const AKSI = { checkin: 'Check-in', selesai: 'Check-out', batal: 'Batalkan' };
+const KANAL = { 'walk-in': 'Walk-in', telepon: 'Telepon', website: 'Website', aplikasi: 'Aplikasi / OTA', teman: 'Referensi tamu' };
+const TIPE = { standar: 'Standar', deluxe: 'Deluxe', suite: 'Suite', vip: 'VIP' };
+const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const HARI = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+
+const bStatus = s => `<span class="badge ${(STATUS[s] || [s, 'b-mute'])[1]}">${esc((STATUS[s] || [s, s])[0])}</span>`;
+const bBayar = s => `<span class="badge ${(BAYAR[s] || [s, 'b-mute'])[1]}">${esc((BAYAR[s] || [s, s])[0])}</span>`;
+const labelKanal = k => KANAL[k] || k || '—';
+const labelTipe = t => TIPE[t] || t || '—';
+const malam = (ci, co) => Math.max(0, Math.round((new Date(co + 'T00:00:00') - new Date(ci + 'T00:00:00')) / 86400000));
+
+function waHref(telpon, pesan) {
+  const no = String(telpon || '').replace(/\D/g, '');
+  if (!no) return '';
+  const n = no.charAt(0) === '0' ? '62' + no.slice(1) : no.charAt(0) === '8' ? '62' + no : no;
+  return `https://wa.me/${n}?text=${encodeURIComponent(pesan)}`;
+}
+
+/* grafik batang dua seri */
+function grafik(data, a, b, la, lb) {
+  const mx = Math.max(1, ...data.map(d => Math.max(Number(d[a]) || 0, Number(d[b]) || 0)));
+  return `<div class="legend"><span><i style="background:var(--pri-d)"></i>${esc(la)}</span><span><i style="background:var(--pri-l);border:1px solid var(--pri)"></i>${esc(lb)}</span></div>
+    <div class="chart" role="img" aria-label="Grafik ${esc(la)} dan ${esc(lb)}">${data.map((d, i) => `<div class="col" title="${tgl(d.tgl || d.tanggal)}: ${esc(la)} ${angka(d[a])}, ${esc(lb)} ${angka(d[b])}"><div class="bars"><div class="bar a" style="height:${Math.round((Number(d[a]) || 0) / mx * 128)}px"></div><div class="bar b" style="height:${Math.round((Number(d[b]) || 0) / mx * 128)}px"></div></div><div class="lbl">${i % 2 && data.length > 15 ? '' : String(d.tgl || d.tanggal).slice(-2)}</div></div>`).join('')}</div>`;
+}
+
+/* grafik batang satu seri (pendapatan harian) */
+function grafikSatu(data, k, label) {
+  const mx = Math.max(1, ...data.map(d => Number(d[k]) || 0));
+  return `<div class="legend"><span><i style="background:var(--pri-d)"></i>${esc(label)}</span></div>
+    <div class="chart" role="img" aria-label="Grafik ${esc(label)}">${data.map((d, i) => `<div class="col" title="${tgl(d.tanggal)}: ${esc(label)} ${angka(d[k])}"><div class="bars"><div class="bar a" style="height:${Math.round((Number(d[k]) || 0) / mx * 128)}px"></div></div><div class="lbl">${i % 2 && data.length > 15 ? '' : String(d.tanggal).slice(-2)}</div></div>`).join('')}</div>`;
+}
+
+/* ilustrasi beranda bawaan — mengikuti warna tema */
+const HERO_SVG = `<svg viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Ilustrasi gedung penginapan">
+<rect width="640" height="400" style="fill:var(--pri-l)"/>
+<circle cx="556" cy="72" r="42" style="fill:var(--pri-ll)"/>
+<rect y="330" width="640" height="70" style="fill:var(--pri)" opacity=".3"/>
+<rect x="150" y="96" width="250" height="236" rx="10" style="fill:var(--card)"/>
+<rect x="150" y="96" width="250" height="34" rx="10" style="fill:var(--pri-d)"/>
+<g style="fill:var(--pri-l)">
+<rect x="176" y="150" width="52" height="40" rx="5"/><rect x="248" y="150" width="52" height="40" rx="5"/><rect x="320" y="150" width="52" height="40" rx="5"/>
+<rect x="176" y="210" width="52" height="40" rx="5"/><rect x="248" y="210" width="52" height="40" rx="5"/><rect x="320" y="210" width="52" height="40" rx="5"/>
+</g>
+<rect x="248" y="272" width="52" height="60" rx="5" style="fill:var(--pri-d)"/>
+<rect x="430" y="176" width="150" height="156" rx="10" style="fill:var(--card)" opacity=".92"/>
+<path d="M430 240h150" style="stroke:var(--pri-l)" stroke-width="6"/>
+<path d="M430 292h150" style="stroke:var(--pri-l)" stroke-width="6"/>
+<circle cx="470" cy="212" r="16" style="fill:var(--pri-l)"/>
+<rect x="500" y="204" width="62" height="16" rx="8" style="fill:var(--pri-l)"/>
+<circle cx="470" cy="264" r="16" style="fill:var(--pri-l)"/>
+<rect x="500" y="256" width="62" height="16" rx="8" style="fill:var(--pri-l)"/>
+<circle cx="470" cy="316" r="16" style="fill:var(--ok)"/>
+<rect x="500" y="308" width="62" height="16" rx="8" style="fill:var(--pri-l)"/>
+<g><rect x="86" y="200" width="76" height="66" rx="8" style="fill:var(--card)"/>
+<rect x="86" y="200" width="76" height="20" rx="8" style="fill:var(--pri-d)"/>
+<rect x="98" y="234" width="52" height="10" rx="5" style="fill:var(--pri-l)"/></g>
+</svg>`;
+
+/* ============================================================
+ * BERANDA
+ * ============================================================ */
+App.halaman.beranda = async v => {
+  const [d, resKamar] = await Promise.all([call('dashboard'), call('data_list', { modul: 'kamar' })]);
+  const st = d.stats, H = heroTeks();
+  const kamar = resKamar.rows;
+  const barisHari = (judul, rows, kosong) => `<div class="card"><h4>${judul}</h4>${rows.length ? `<div class="list">${rows.map(r => `<div class="li"><div style="min-width:0"><b>${esc(r.kode)} · Kamar ${esc(r.nomor_kamar)}</b><small>${esc(r.nama_tamu)} · ${tgl(r.tgl_checkin)} → ${tgl(r.tgl_checkout)}</small></div>
+    <div style="text-align:right;flex:none">${bStatus(r.status)}${r.sisa > 0 ? `<small>sisa ${uang(r.sisa)}</small>` : ''}<br><button class="btn btn-line btn-sm" data-id="${esc(r.id_reservasi)}" type="button" style="margin-top:6px">Detail</button></div></div>`).join('')}</div>` : `<div class="empty">${kosong}</div>`}</div>`;
+
+  v.innerHTML = `<section class="hero"><div><h1>${esc(H.judul)}</h1><p class="lead">${esc(H.lead)}</p>
+    <div class="cta"><button class="btn btn-primary" id="add" type="button">${ic('plus')} Reservasi Baru</button><a class="btn btn-ghost" href="#/reservasi" data-go="reservasi">Papan Kamar</a></div>
+    <div class="stats"><div><b>${angka(st.kamar_terisi)} / ${angka(st.kamar_total)}</b><span>Kamar terisi</span></div><div><b>${angka(st.checkin_hari)}</b><span>Check-in hari ini</span></div><div><b>${uang(st.pendapatan_bulan)}</b><span>Pendapatan bulan ini</span></div></div></div>
+    <div class="art">${heroArt(HERO_SVG)}</div></section>
+    <section class="sec"><div class="sec-h"><div><h3>Kamar</h3><p>Status terkini — klik untuk membuka daftar kamar</p></div><div class="arrows"><button id="kl" type="button" aria-label="Geser kiri">${ic('l', 14)}</button><button id="kr" type="button" aria-label="Geser kanan">${ic('r', 14)}</button></div></div>
+    ${kamar.length ? `<div class="carousel" id="car">${kamar.map(k => kartu('kamar', k, {})).join('')}</div>` : '<div class="empty">Belum ada kamar. Tambahkan lewat menu Kamar.</div>'}</section>
+    <section class="sec"><div class="cards4">
+      <div class="card kpi"><small>Okupansi</small><b>${angka(st.okupansi)}<span class="muted">%</span></b><div class="kemajuan"><i class="${st.okupansi >= 80 ? 'ok' : ''}" style="width:${Math.min(100, st.okupansi)}%"></i></div><small>${angka(st.kamar_terisi)} terisi · ${angka(st.kamar_kosong)} kosong · ${angka(st.kamar_perawatan)} perawatan</small></div>
+      <div class="card kpi ${st.checkout_hari ? 'warn' : ''}"><small>Check-out hari ini</small><b>${angka(st.checkout_hari)} <span class="muted">kamar</span></b></div>
+      <div class="card kpi"><small>Reservasi aktif</small><b>${angka(st.reservasi_aktif)} <span class="muted">berjalan</span></b></div>
+      <div class="card kpi ${st.belum_lunas ? 'warn' : ''}"><small>Belum lunas</small><b>${angka(st.belum_lunas)} <span class="muted">${uang(st.belum_lunas_nilai)}</span></b></div></div></section>
+    <section class="sec"><div class="card"><h4>Check-in vs check-out 14 hari</h4>${grafik(d.tren, 'checkin', 'checkout', 'Check-in', 'Check-out')}</div></section>
+    <section class="sec"><div class="two">
+      ${barisHari(`Check-in hari ini (${st.checkin_hari})`, d.checkin_hari, 'Tidak ada tamu yang tiba hari ini.')}
+      ${barisHari(`Check-out hari ini (${st.checkout_hari})`, d.checkout_hari, 'Tidak ada check-out hari ini.')}</div></section>
+    <section class="sec" style="padding-bottom:48px"><div class="two">
+      ${barisHari(`Belum lunas (${st.belum_lunas})`, d.belum_lunas, 'Semua tagihan sudah lunas. 🎉')}
+      ${barisHari('Reservasi terbaru', d.terbaru, 'Belum ada reservasi. Klik “Reservasi Baru” untuk memulai.')}</div></section>`;
+
+  pasangHero(v);
+  $('#add', v).onclick = () => formReservasi(null, () => nav('beranda'));
+  $('[data-go]', v).onclick = e => { e.preventDefault(); nav('reservasi'); };
+  $$('[data-id]', v).forEach(b => b.onclick = () => bukaDetail(b.dataset.id, () => nav('beranda')));
+  $$('.icard', v).forEach(c => c.onclick = () => nav('kamar'));
+  const car = $('#car', v);
+  if (car) {
+    $('#kl', v).onclick = () => car.scrollBy({ left: -340, behavior: 'smooth' });
+    $('#kr', v).onclick = () => car.scrollBy({ left: 340, behavior: 'smooth' });
+  }
+};
+
+/* ============================================================
+ * RESERVASI (daftar + kalender kamar)
+ * ============================================================ */
+App.halaman.reservasi = async v => {
+  let tab = 'daftar';
+  v.innerHTML = `<div class="page"><div class="head"><div><h2 class="t">Reservasi</h2><p class="sub">Pemesanan kamar, check-in/check-out, dan pembayaran.</p></div>
+    <button class="btn btn-primary" id="add" type="button">${ic('plus')} Reservasi Baru</button></div>
+    <div class="tabs"><button data-t="daftar" class="on" type="button">Daftar</button><button data-t="kalender" type="button">Kalender Kamar</button></div>
+    <div id="isi"></div></div>`;
+  const show = async () => {
+    $$('.tabs button', v).forEach(b => b.classList.toggle('on', b.dataset.t === tab));
+    $('#isi', v).innerHTML = '<div class="boot"><div class="spin"></div></div>';
+    try { tab === 'daftar' ? await tampilDaftar(v, show) : await tampilKalender(v, show); }
+    catch (e) { $('#isi', v).innerHTML = `<div class="alert">${esc(e.message)}</div>`; }
+  };
+  $$('.tabs button', v).forEach(b => b.onclick = () => { tab = b.dataset.t; show(); });
+  $('#add', v).onclick = () => formReservasi(null, show);
+  await show();
+};
+
+async function tampilDaftar(v, reload, filterKamar) {
+  let dari = geserHari(hariIni(), -30), sampai = geserHari(hariIni(), 30), status = 'semua', q = '';
+  let data = await call('reservasi_list', { dari, sampai });
+  const kamarFilter = filterKamar || null;   // {id, nomor} — dipilih dari kalender
+  $('#isi', v).innerHTML = `<div class="bar"><div class="chips" id="ch"></div>
+    <input type="date" id="d1" value="${dari}" aria-label="Dari tanggal"><input type="date" id="d2" value="${sampai}" aria-label="Sampai tanggal">
+    <input type="search" id="q" placeholder="Cari kode, tamu, kamar…" aria-label="Cari reservasi"></div><div id="tb"></div>`;
+  const reload2 = async () => { data = await call('reservasi_list', { dari: $('#d1', v).value, sampai: $('#d2', v).value }); draw(); };
+  const draw = () => {
+    const cnt = k => k === 'semua' ? data.length : data.filter(r => r.status === k).length;
+    $('#ch', v).innerHTML = (kamarFilter ? `<button class="chip on" data-f="__kamar" type="button">Kamar ${esc(kamarFilter.nomor)} ×</button>` : '') +
+      ['semua', 'pesan', 'checkin', 'selesai', 'batal'].map(k =>
+        `<button class="chip ${k === status ? 'on' : ''}" data-f="${k}" type="button">${k === 'semua' ? 'Semua' : STATUS[k][0]} (${cnt(k)})</button>`).join('');
+    $$('#ch .chip', v).forEach(c => c.onclick = () => {
+      if (c.dataset.f === '__kamar') { tabKalenderKeDaftar(v, null); return; }
+      status = c.dataset.f; draw();
+    });
+    const t = q.toLowerCase();
+    const L = data.filter(r => (status === 'semua' || r.status === status) &&
+      (!kamarFilter || r.id_kamar === kamarFilter.id) &&
+      (!t || [r.kode, r.nama_tamu, r.nomor_kamar, r.telepon, r.petugas].join(' ').toLowerCase().includes(t)));
+    $('#tb', v).innerHTML = L.length ? `<div class="tblwrap"><table class="tbl"><thead><tr><th>Kode</th><th>Tamu</th><th>Kamar</th><th>Check-in</th><th>Check-out</th><th class="num">Malam</th><th class="num">Tagihan</th><th>Status</th><th></th></tr></thead>
+      <tbody>${L.map(r => `<tr style="${r.status === 'batal' ? 'opacity:.55' : ''}"><td><b>${esc(r.kode)}</b><small>${esc(r.label_kanal)}</small></td>
+        <td>${esc(r.nama_tamu)}<small>${esc(r.telepon || '—')}</small></td>
+        <td>${esc(r.nomor_kamar)}<small>${esc(labelTipe(r.tipe_kamar))}</small></td>
+        <td style="white-space:nowrap">${tgl(r.tgl_checkin)}</td>
+        <td style="white-space:nowrap">${tgl(r.tgl_checkout)}${r.checkout_pada ? `<small>keluar ${tgl(r.checkout_pada)}</small>` : ''}</td>
+        <td class="num">${angka(r.jumlah_malam)}</td>
+        <td class="num money">${uang(r.total)}${r.sisa > 0 ? `<small>sisa ${uang(r.sisa)}</small>` : ''}</td>
+        <td>${bStatus(r.status)}<small>${bBayar(r.status_bayar)}</small></td>
+        <td class="act"><button class="btn btn-line btn-sm" data-id="${esc(r.id_reservasi)}" type="button">Detail</button></td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="empty">${data.length ? 'Tidak ada reservasi yang cocok.' : 'Belum ada reservasi pada periode ini. Klik “Reservasi Baru”.'}</div>`;
+    $$('#tb [data-id]', v).forEach(b => b.onclick = () => bukaDetail(b.dataset.id, reload2));
+  };
+  $('#q', v).oninput = e => { q = e.target.value; draw(); };
+  $('#d1', v).onchange = () => reload2().catch(er => toast(er.message, 'err'));
+  $('#d2', v).onchange = () => reload2().catch(er => toast(er.message, 'err'));
+  draw();
+}
+
+async function tampilKalender(v, reload) {
+  const hari = [];
+  for (let i = 0; i < 14; i++) hari.push(geserHari(hariIni(), i));
+  const [rk, rr] = await Promise.all([call('data_list', { modul: 'kamar' }), call('reservasi_list', { dari: '', sampai: '' })]);
+  const kamar = rk.rows, res = rr.filter(r => r.status !== 'batal');
+  const isi = {};
+  res.forEach(r => hari.forEach(h => { if (r.tgl_checkin <= h && h < r.tgl_checkout) isi[r.id_kamar + '|' + h] = r; }));
+  const singkat = h => `${HARI[new Date(h + 'T00:00:00').getDay()]} ${String(h).slice(8)}/${String(h).slice(5, 7)}`;
+
+  $('#isi', v).innerHTML = `<div class="bar"><span class="muted" style="font-size:13px">Okupansi 14 hari ke depan · warna mengikuti status reservasi · klik baris kamar untuk membuka daftar reservasinya</span></div>
+    <div class="tblwrap"><table class="tbl tetap kal"><thead><tr><th>Kamar</th>${hari.map(h => `<th class="hari">${singkat(h)}${h === hariIni() ? ' •' : ''}</th>`).join('')}</tr></thead>
+    <tbody>${kamar.map(k => `<tr><td><b>${esc(k.nomor)}</b><small>${esc(labelTipe(k.tipe))} · ${uang(k.harga)}</small></td>
+      ${hari.map(h => {
+        const r = isi[k.id_kamar + '|' + h];
+        if (r) return `<td class="x ${esc(r.status)}" title="${esc(r.kode + ' · ' + r.nama_tamu + ' · ' + r.tgl_checkin + ' → ' + r.tgl_checkout)}">${esc(String(r.nama_tamu).split(' ')[0])}</td>`;
+        return `<td class="kosong">${String(k.perawatan) === 'ya' ? '🔧' : '·'}</td>`;
+      }).join('')}</tr>`).join('')}</tbody></table></div>
+    <div class="legend" style="margin-top:12px"><span><i style="background:var(--warnbg)"></i>Dipesan</span><span><i style="background:var(--pri-l);border:1px solid var(--pri)"></i>Check-in (terisi)</span><span><i style="background:var(--okbg)"></i>Check-out</span></div>`;
+  // klik baris kamar → beralih ke daftar reservasi kamar itu
+  $$('#isi tbody tr', v).forEach((tr, i) => {
+    tr.style.cursor = 'pointer';
+    tr.onclick = () => { const k = kamar[i]; if (k) tabKalenderKeDaftar(v, { id: String(k.id_kamar), nomor: k.nomor }); };
+  });
+}
+
+function tabKalenderKeDaftar(v, filterKamar) {
+  $$('.tabs button', v).forEach(b => b.classList.toggle('on', b.dataset.t === 'daftar'));
+  $('#isi', v).innerHTML = '<div class="boot"><div class="spin"></div></div>';
+  tampilDaftar(v, null, filterKamar).catch(e => { $('#isi', v).innerHTML = `<div class="alert">${esc(e.message)}</div>`; });
+}
+
+/* ============================================================
+ * DETAIL RESERVASI (modal)
+ * ============================================================ */
+async function bukaDetail(id, after) {
+  let r;
+  try { r = (await call('reservasi_list', { dari: '', sampai: '' })).find(x => x.id_reservasi === id); }
+  catch (e) { return toast(e.message, 'err'); }
+  if (!r) return toast('Reservasi tidak ditemukan.', 'err');
+
+  const pesan = `Halo ${r.nama_tamu}, reservasi ${r.kode} (kamar ${r.nomor_kamar}) check-in ${tgl(r.tgl_checkin)} s.d. ${tgl(r.tgl_checkout)}. Total ${uang(r.total)}${r.sisa > 0 ? `, sisa ${uang(r.sisa)}` : ' (lunas)'}. Terima kasih.`;
+  const wa = waHref(r.telepon, pesan);
+  const langkah = ALUR[r.status] || [];
+
+  const m = openModal({ title: `${r.kode} · Kamar ${r.nomor_kamar}`, wide: true, html: `
+    <div class="kv">
+      <div><small>Tamu</small><b>${esc(r.nama_tamu)}</b></div>
+      <div><small>No. HP</small><b>${esc(r.telepon || '—')}</b></div>
+      <div><small>Check-in</small><b>${tgl(r.tgl_checkin)}</b></div>
+      <div><small>Check-out</small><b>${tgl(r.tgl_checkout)}${r.checkout_pada ? ` <small>(keluar ${tgl(r.checkout_pada)})</small>` : ''}</b></div>
+      <div><small>Kamar</small><b>${esc(r.nomor_kamar)} · ${esc(labelTipe(r.tipe_kamar))}</b></div>
+      <div><small>Harga / malam</small><b>${uang(r.harga_malam)} × ${angka(r.jumlah_malam)} malam</b></div>
+      <div><small>Kanal</small><b>${esc(r.label_kanal)}</b></div>
+      <div><small>Petugas</small><b>${esc(r.petugas || '—')}</b></div>
+      <div><small>Status</small>${bStatus(r.status)}</div>
+      <div><small>Tagihan</small>${bBayar(r.status_bayar)}<small style="display:block">${r.sisa > 0 ? 'sisa ' + uang(r.sisa) : 'sudah lunas'}</small></div>
+      ${r.catatan ? `<div style="grid-column:1/-1"><small>Catatan</small>${esc(r.catatan)}</div>` : ''}
+    </div>
+    <div class="sumline"><span>Total tagihan</span><b>${uang(r.total)} ${r.dibayar > 0 ? `<span class="muted">· dibayar ${uang(r.dibayar)}</span>` : ''}</b></div>
+    ${r.pembayaran.length ? `<div class="info" style="margin-top:12px"><b>Riwayat pembayaran</b><div class="list">${r.pembayaran.map(b => `<div class="li"><div><b>${b.jenis === 'dp' ? 'DP' : 'Pelunasan'} ${uang(b.jumlah)}</b><small>${tgl(b.tanggal)} · ${esc(b.metode)} · ${esc(b.petugas)}</small></div></div>`).join('')}</div></div>` : ''}
+    <div class="mfoot">
+      ${wa ? `<a class="btn btn-line" href="${esc(wa)}" target="_blank" rel="noopener">${ic('ext')} WhatsApp</a>` : ''}
+      ${r.status !== 'batal' && r.sisa > 0 ? '<button class="btn btn-line" id="byr" type="button">Bayar</button>' : ''}
+      <span class="sp"></span>
+      ${langkah.map(ke => `<button class="btn ${ke === 'batal' ? 'btn-danger' : ke === 'selesai' ? 'btn-primary' : 'btn-line'}" data-ke="${ke}" type="button">${esc(AKSI[ke])}</button>`).join('')}
+      <button class="btn btn-ghost" data-x type="button">Tutup</button>
+    </div>` });
+
+  const muat = () => { m.close(); after && after(); };
+  if (m.$('#byr')) m.$('#byr').onclick = () => formBayar(r, () => { m.close(); after && after(); });
+  m.$$('[data-ke]').forEach(b => b.onclick = async () => {
+    const ke = b.dataset.ke;
+    if (ke === 'batal' && !await konfirm(`Batalkan reservasi ${r.kode}? Kamar menjadi tersedia kembali dan reservasi tidak bisa diubah lagi.`, 'Batalkan')) return;
+    try {
+      await busy(b, () => call('reservasi_status', { id_reservasi: r.id_reservasi, ke }));
+      toast(ke === 'checkin' ? 'Check-in berhasil. Kamar ditandai terisi.' : ke === 'selesai' ? 'Check-out selesai. Kamar kembali tersedia.' : 'Reservasi dibatalkan.', 'ok');
+      muat();
+    } catch (er) { toast(er.message, 'err'); }
+  });
+  return m;
+}
+
+/* ============================================================
+ * FORM RESERVASI
+ * ============================================================ */
+async function formReservasi(row, after) {
+  const edit = !!row; row = row || {};
+  let res;
+  try {
+    res = await Promise.all([call('data_list', { modul: 'tamu' }), call('data_list', { modul: 'kamar' })]);
+  } catch (e) { return toast(e.message, 'err'); }
+  const tamu = res[0].rows, kamar = res[1].rows.filter(k => String(k.perawatan) !== 'ya' || String(k.id_kamar) === String(row.id_kamar));
+  if (!tamu.length) return toast('Belum ada data tamu. Tambahkan dulu lewat menu Tamu.', 'err');
+  if (!kamar.length) return toast('Belum ada kamar aktif. Tambahkan dulu lewat menu Kamar.', 'err');
+
+  const ciAwal = row.tgl_checkin || hariIni();
+  const coAwal = row.tgl_checkout || geserHari(ciAwal, 1);
+  const m = openModal({ title: edit ? 'Ubah Reservasi' : 'Reservasi Baru', wide: true, html: `<form id="f" class="stack">
+    <div class="form2">
+      <label class="field"><span>Tamu *</span><span class="duo"><select id="tm" required>${tamu.map(t => `<option value="${esc(t.id_tamu)}" ${String(t.id_tamu) === String(row.id_tamu) ? 'selected' : ''}>${esc(t.nama)} · ${esc(t.telepon)}</option>`).join('')}</select><button class="btn btn-line" id="tmb" type="button" title="Tambah tamu baru" aria-label="Tambah tamu baru">${ic('plus', 16)}</button></span></label>
+      <label class="field"><span>Kamar *</span><select id="km" required>${kamar.map(k => `<option value="${esc(k.id_kamar)}" ${String(k.id_kamar) === String(row.id_kamar) ? 'selected' : ''}>Kamar ${esc(k.nomor)} · ${esc(labelTipe(k.tipe))} · ${uang(k.harga)}</option>`).join('')}</select></label>
+      <label class="field"><span>Check-in *</span><input type="date" id="ci" value="${esc(ciAwal)}" required></label>
+      <label class="field"><span>Check-out *</span><input type="date" id="co" value="${esc(coAwal)}" required></label>
+      <label class="field"><span>Kanal pemesanan</span><select id="kn">${Object.keys(KANAL).map(k => `<option value="${k}" ${k === String(row.kanal || 'walk-in') ? 'selected' : ''}>${esc(KANAL[k])}</option>`).join('')}</select></label>
+      <label class="field"><span>Catatan <em>(opsional)</em></span><input id="ct" maxlength="300" value="${esc(row.catatan || '')}" placeholder="mis. minta kamar jauh dari lift"></label>
+    </div>
+    <div class="info" id="info"></div>
+    <div class="sumline"><span>Perhitungan</span><b id="tot"></b></div>
+    <div class="mfoot"><span class="sp"></span><button type="button" class="btn btn-ghost" data-x>Batal</button><button class="btn btn-primary">${edit ? 'Simpan Perubahan' : 'Simpan Reservasi'}</button></div></form>` });
+
+  const kamarTerpilih = () => kamar.find(k => String(k.id_kamar) === m.$('#km').value) || {};
+  const hitung = () => {
+    const ci = m.$('#ci').value, co = m.$('#co').value, k = kamarTerpilih();
+    const n = malam(ci, co), harga = Number(k.harga) || 0;
+    m.$('#info').innerHTML = n > 0
+      ? `<b>${angka(n)} malam</b> × ${uang(harga)} = <b>${uang(n * harga)}</b> — kamar ${esc(k.nomor || '')} (${esc(labelTipe(k.tipe))}). Pembayaran bisa DP dulu, sisanya saat check-out.`
+      : `<span style="color:var(--bad)">Tanggal check-out harus setelah tanggal check-in.</span>`;
+    m.$('#tot').textContent = n > 0 ? `${angka(n)} malam · ${uang(n * harga)}` : '—';
+  };
+  m.$('#ci').onchange = () => {
+    const ci = m.$('#ci').value, co = m.$('#co').value;
+    if (!co || co <= ci) m.$('#co').value = geserHari(ci, 1);
+    hitung();
+  };
+  m.$('#co').onchange = hitung;
+  m.$('#km').onchange = hitung;
+  hitung();
+
+  m.$('#tmb').onclick = () => formModul('tamu', null, res[0], async () => {
+    try {
+      res[0] = await call('data_list', { modul: 'tamu' });
+      const pilih = m.$('#tm');
+      pilih.innerHTML = res[0].rows.map(t => `<option value="${esc(t.id_tamu)}">${esc(t.nama)} · ${esc(t.telepon)}</option>`).join('');
+      if (res[0].rows.length) pilih.value = String(res[0].rows[res[0].rows.length - 1].id_tamu);
+    } catch (e) { toast(e.message, 'err'); }
+  });
+
+  m.$('#f').onsubmit = async e => {
+    e.preventDefault();
+    const ci = m.$('#ci').value, co = m.$('#co').value;
+    if (malam(ci, co) < 1) return toast('Tanggal check-out harus setelah tanggal check-in.', 'err');
+    try {
+      const r = await busy($('.btn-primary', m.el), () => call('reservasi_baru', {
+        id_tamu: m.$('#tm').value, id_kamar: m.$('#km').value, tgl_checkin: ci, tgl_checkout: co,
+        kanal: m.$('#kn').value, catatan: m.$('#ct').value
+      }));
+      m.close(); toast(`Reservasi ${r.kode} tersimpan (${angka(r.jumlah_malam)} malam, ${uang(r.total)}).`, 'ok'); after && after();
+    } catch (er) { toast(er.message, 'err'); }
+  };
+  return m;
+}
+
+/* ============================================================
+ * FORM PEMBAYARAN (DP / pelunasan)
+ * ============================================================ */
+function formBayar(r, after) {
+  const m = openModal({ title: `Bayar ${r.kode}`, html: `<form id="f" class="stack">
+    <div class="info">Total <b>${uang(r.total)}</b> · sudah dibayar <b>${uang(r.dibayar)}</b> · sisa <b>${uang(r.sisa)}</b></div>
+    <label class="field"><span>Jumlah bayar *</span><input type="number" id="jml" min="1" step="1" value="${r.sisa}" required></label>
+    <label class="field"><span>Metode</span><select id="met"><option value="tunai">Tunai</option><option value="transfer">Transfer</option><option value="qris">QRIS</option><option value="kartu">Kartu</option></select></label>
+    <div class="mfoot"><span class="sp"></span><button type="button" class="btn btn-ghost" data-x>Batal</button><button class="btn btn-primary">Simpan Pembayaran</button></div></form>` });
+  m.$('#f').onsubmit = async e => {
+    e.preventDefault();
+    try {
+      const x = await busy($('.btn-primary', m.el), () => call('reservasi_bayar', {
+        id_reservasi: r.id_reservasi, jumlah: m.$('#jml').value, metode: m.$('#met').value
+      }));
+      m.close();
+      toast(x.sisa > 0 ? `Pembayaran tersimpan. Sisa tagihan ${uang(x.sisa)}.` : 'Lunas! Pembayaran tersimpan.', 'ok');
+      after && after();
+    } catch (er) { toast(er.message, 'err'); }
+  };
+  return m;
+}
+
+/* ============================================================
+ * LAPORAN
+ * ============================================================ */
+App.halaman.laporan = async v => {
+  const awal = hariIni().slice(0, 8) + '01';
+  let d = null;
+  v.innerHTML = `<div class="page"><div class="head"><div><h2 class="t">Laporan</h2><p class="sub">Okupansi, pendapatan, dan rekap kamar per periode.</p></div>
+    <div style="display:flex;gap:8px"><button class="btn btn-line" id="csv" type="button">${ic('download')} CSV</button><button class="btn btn-line" id="prt" type="button">${ic('print')} Cetak</button></div></div>
+    <div class="bar"><input type="date" id="d1" value="${awal}" aria-label="Dari tanggal"><input type="date" id="d2" value="${hariIni()}" aria-label="Sampai tanggal">
+    <button class="btn btn-primary btn-sm" id="go" type="button">Tampilkan</button></div><div id="isi"></div></div>`;
+
+  const muat = async () => {
+    $('#isi', v).innerHTML = '<div class="boot"><div class="spin"></div></div>';
+    try { d = await call('laporan', { dari: $('#d1', v).value, sampai: $('#d2', v).value }); }
+    catch (e) { d = null; $('#isi', v).innerHTML = `<div class="alert">${esc(e.message)}</div>`; return; }
+    const K = d.kpi;
+    $('#isi', v).innerHTML = `<p class="sub" style="margin-bottom:14px">Periode <b>${tgl(d.dari)}</b> s.d. <b>${tgl(d.sampai)}</b></p>
+      <div class="cards4" style="margin-bottom:16px">
+        <div class="card kpi"><small>Reservasi</small><b>${angka(K.reservasi)} <span class="muted">booking</span></b></div>
+        <div class="card kpi"><small>Malam terisi</small><b>${angka(K.malam)} <span class="muted">dari ${angka(K.kapasitas)}</span></b></div>
+        <div class="card kpi"><small>Okupansi</small><b>${angka(K.okupansi)}<span class="muted">%</span></b></div>
+        <div class="card kpi ${K.belum_lunas ? 'warn' : ''}"><small>Pendapatan</small><b>${uang(K.pendapatan)}</b></div></div>
+      ${d.harian.length > 1 ? `<div class="card" style="margin-bottom:16px"><h4>Pendapatan harian</h4>${grafikSatu(d.harian, 'pendapatan', 'Pendapatan')}</div>` : ''}
+      <div class="two" style="margin-bottom:16px">
+        <div class="card"><h4>Rekap per kamar</h4>${d.kamar.some(k => k.reservasi) ? `<div class="tblwrap"><table class="tbl"><thead><tr><th>Kamar</th><th>Tipe</th><th class="num">Reservasi</th><th class="num">Malam</th><th class="num">Nilai</th></tr></thead>
+          <tbody>${d.kamar.filter(k => k.reservasi).map(k => `<tr><td><b>${esc(k.nomor)}</b></td><td>${esc(labelTipe(k.tipe))}</td><td class="num">${angka(k.reservasi)}</td><td class="num">${angka(k.malam)}</td><td class="num money">${uang(k.pendapatan)}</td></tr>`).join('')}</tbody>
+          <tfoot><tr><td colspan="2">Total</td><td class="num">${angka(d.kamar.reduce((a, k) => a + k.reservasi, 0))}</td><td class="num">${angka(d.kamar.reduce((a, k) => a + k.malam, 0))}</td><td class="num">${uang(d.kamar.reduce((a, k) => a + k.pendapatan, 0))}</td></tr></tfoot></table></div>` : '<div class="empty">Tidak ada reservasi pada periode ini.</div>'}</div>
+        <div class="card"><h4>Rekap per tipe kamar</h4>${d.tipe.length ? `<div class="tblwrap"><table class="tbl"><thead><tr><th>Tipe</th><th class="num">Reservasi</th><th class="num">Malam</th><th class="num">Nilai</th></tr></thead>
+          <tbody>${d.tipe.map(t => `<tr><td><b>${esc(labelTipe(t.tipe))}</b></td><td class="num">${angka(t.reservasi)}</td><td class="num">${angka(t.malam)}</td><td class="num money">${uang(t.pendapatan)}</td></tr>`).join('')}</tbody>
+          <tfoot><tr><td>Total</td><td class="num">${angka(d.tipe.reduce((a, t) => a + t.reservasi, 0))}</td><td class="num">${angka(d.tipe.reduce((a, t) => a + t.malam, 0))}</td><td class="num">${uang(d.tipe.reduce((a, t) => a + t.pendapatan, 0))}</td></tr></tfoot></table></div>` : '<div class="empty">Belum ada data.</div>'}</div></div>
+      <div class="card"><h4>Belum lunas (${K.belum_lunas}) · ${uang(K.belum_lunas_nilai)}</h4>${d.belum_lunas.length ? `<div class="list">${d.belum_lunas.map(r => `<div class="li"><div style="min-width:0"><b>${esc(r.kode)} · ${esc(r.nama_tamu)}</b><small>Kamar ${esc(r.nomor_kamar)} · ${tgl(r.tgl_checkin)} → ${tgl(r.tgl_checkout)}</small></div>
+        <div style="text-align:right;flex:none"><span class="money bad">${uang(r.sisa)}</span><small>dari ${uang(r.total)}</small>
+        <button class="btn btn-line btn-sm" data-id="${esc(r.id_reservasi)}" type="button" style="margin-top:6px">Detail</button></div></div>`).join('')}</div>` : '<div class="empty">Semua reservasi pada periode ini sudah lunas. 🎉</div>'}</div>`;
+    $$('#isi [data-id]', v).forEach(b => b.onclick = () => bukaDetail(b.dataset.id, muat));
+  };
+  $('#go', v).onclick = muat;
+  $('#prt', v).onclick = () => window.print();
+  $('#csv', v).onclick = () => {
+    if (!d) return;
+    unduhCsv(`Laporan ${S.brand.nama} ${d.dari} s.d. ${d.sampai}`,
+      [['Rekap kamar'], ['Kamar', 'Tipe', 'Harga per malam', 'Reservasi', 'Malam', 'Nilai']]
+        .concat(d.kamar.map(k => [k.nomor, labelTipe(k.tipe), k.harga, k.reservasi, k.malam, k.pendapatan]))
+        .concat([[], ['Rekap tipe kamar'], ['Tipe', 'Reservasi', 'Malam', 'Nilai']])
+        .concat(d.tipe.map(t => [labelTipe(t.tipe), t.reservasi, t.malam, t.pendapatan]))
+        .concat([[], ['Ringkas'], ['Reservasi', d.kpi.reservasi], ['Malam terisi', d.kpi.malam],
+          ['Okupansi (%)', d.kpi.okupansi], ['Pendapatan', d.kpi.pendapatan], ['Belum lunas', d.kpi.belum_lunas_nilai]]));
+  };
+  await muat();
+};
+
+/* ============================================================
+ * KARTU MODUL (baris ke-3)
+ * ============================================================ */
+App.kartuInfo.kamar = k => {
+  const s = String(k.status || 'kosong');
+  const kls = s === 'terisi' ? 'no' : s === 'perawatan' ? 'warn' : 'ok';
+  const teks = s === 'terisi' ? 'Terisi' : s === 'perawatan' ? 'Perawatan' : 'Kosong';
+  return `<div class="stock ${kls}">${teks} · ${uang(k.harga)}/malam</div>`;
+};
+
+})();
+</script>
